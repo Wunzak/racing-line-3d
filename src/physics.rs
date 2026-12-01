@@ -1,3 +1,13 @@
+//! Moduł modelu fizycznego pojazdu oraz symulacji profilu prędkości (*Forward-Backward Pass*).
+//!
+//! Implementuje punktowy model dynamiki samochodu wyścigowego z ograniczeniem przyczepności opon
+//! w postaci **koła tarcia (*Friction Circle*)**:
+//! `sqrt(a_lat^2 + a_long^2) <= a_max`.
+//!
+//! Uwzględnia wpływ kąta pochylenia poprzecznego zakrętu (*banking* `beta`) na efektywny docisk
+//! normalny i maksymalne przyspieszenie boczne, wylicza dyskretną krzywiznę 3D ścieżki metodą Mengera
+//! oraz wyznacza fizycznie osiągalny profil prędkości `v(s)` z osobnymi limitami hamulców i silnika.
+
 use crate::optimizer::{DrivingPhase, TrajectoryNode, TrajectoryResult};
 use crate::track::Track3D;
 use glam::Vec3;
@@ -18,6 +28,7 @@ pub struct VehicleParams {
 }
 
 impl Default for VehicleParams {
+    /// Tworzy domyślne parametry dla samochodu wyścigowego klasy GT3 / Formula (`mu = 1.4`, `a_acc = 8.0 m/s^2`, `a_brake = 14.0 m/s^2`).
     fn default() -> Self {
         Self {
             mu: 1.4,
@@ -31,8 +42,14 @@ impl Default for VehicleParams {
 
 impl VehicleParams {
     /// Oblicza maksymalne wypadkowe przyspieszenie poziome a_max [m/s^2]
-    /// z uwzględnieniem współczynnika tarcia `mu` oraz kąta pochylenia zakrętu `beta` [rad]:
+    /// z uwzględnieniem współczynnika tarcia `mu` oraz kąta pochylenia zakrętu `beta` `[rad]`:
     /// a_max = g * (mu * cos(beta) + sin(beta)) / (cos(beta) - mu * sin(beta))
+    ///
+    /// # Argumenty
+    /// * `beta_rad` – lokalny kąt pochylenia poprzecznego jezdni do wnętrza łuku wyrażony w radianach.
+    ///
+    /// # Zwraca
+    /// Maksymalne dopuszczalne przyspieszenie boczne/poziome `a_max` w `[m/s^2]`.
     pub fn max_lateral_accel(&self, beta_rad: f32) -> f32 {
         let cos_b = beta_rad.cos();
         let sin_b = beta_rad.sin();
@@ -42,6 +59,15 @@ impl VehicleParams {
 }
 
 /// Oblicza dyskretną krzywiznę 3D [1/m] w każdym punkcie ścieżki (krzywizna Mengera z 3 kolejnych punktów)
+///
+/// Dla każdej trójki sąsiednich punktów `(p_{i-1}, p_i, p_{i+1})` wyznacza odwrotność promienia okręgu
+/// opisanego na trójkącie według wzoru `kappa = 4 * Pole / (a * b * c)`.
+///
+/// # Argumenty
+/// * `points` – tablica kolejnych punktów 3D tworzących analizowaną trajektorię.
+///
+/// # Zwraca
+/// Wektor nieujemnych wartości krzywizny `[1/m]` o długości równej liczbie punktów wejściowych.
 pub fn compute_curvatures(points: &[Vec3]) -> Vec<f32> {
     let n = points.len();
     if n < 3 {
@@ -78,6 +104,24 @@ pub fn compute_curvatures(points: &[Vec3]) -> Vec<f32> {
 
 /// Wyznacza pełny profil prędkości (przebieg Forward-Backward z kołem tarcia)
 /// oraz czas przejazdu dla zadanej tablicy współczynników poprzecznych `alphas`.
+///
+/// Algorytm przebiega w pięciu etapach:
+/// 1. Rzutowanie parametrów `alpha` na punkty 3D przekrojów toru i obliczenie długości segmentów `ds`.
+/// 2. Obliczenie krzywizny oraz pułapu prędkości bocznej `v_lat = sqrt(a_max / kappa)`.
+/// 3. **Backward Pass** – propagacja ograniczenia hamowania wstecz od wierzchołków zakrętu.
+/// 4. **Forward Pass** – propagacja ograniczenia przyspieszania silnika w przód na wyjściu z łuku.
+/// 5. Całkowanie czasu przejazdu `T = suma(ds_i / v_sr)` i klasyfikacja faz jazdy ([`DrivingPhase`]).
+///
+/// # Argumenty
+/// * `track` – dyskretny model zakrętu 3D ([`Track3D`]).
+/// * `alphas` – tablica współczynników położenia poprzecznego z przedziału `[0.0, 1.0]` dla każdego przekroju.
+/// * `vehicle` – parametry fizyczne pojazdu ([`VehicleParams`]).
+///
+/// # Zwraca
+/// Kompletny wynik symulacji [`TrajectoryResult`] zawierający węzły telemetryczne, czas przejazdu i dystans.
+///
+/// # Panika
+/// Funkcja zgłasza panikę (`assert_eq!`), jeśli długość tablicy `alphas` różni się od liczby przekrojów `track.sections`.
 pub fn evaluate_trajectory(
     track: &Track3D,
     alphas: &[f32],

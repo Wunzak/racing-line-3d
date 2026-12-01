@@ -1,3 +1,9 @@
+//! Punkt wejścia aplikacji okienkowej 3D (`racing_line_3d`).
+//!
+//! Odpowiada za inicjalizację okna systemowego `winit` (z automatycznym centrowaniem na głównym monitorze),
+//! utworzenie kontekstu OpenGL w bibliotece `three-d`, skonfigurowanie kamery orbitalnej i oświetlenia,
+//! a także obsługę głównej pętli renderowania łączącej scenę 3D z panelem sterowania `egui`.
+
 use racing_line_3d::optimizer::{
     build_phase_colored_ribbon_mesh, build_solid_ribbon_mesh, ComparisonSuite,
 };
@@ -8,11 +14,19 @@ use std::time::Instant;
 use three_d::*;
 
 /// Pomocnicza funkcja wypisująca komunikat diagnostyczny z natychmiastowym opróżnieniem bufora konsoli
+///
+/// # Argumenty
+/// * `msg` – treść komunikatu diagnostycznego wypisywana na standardowe wyjście (`stdout`).
 fn log_step(msg: &str) {
     println!("{}", msg);
     let _ = io::stdout().flush();
 }
 
+/// Główna funkcja uruchomieniowa aplikacji wizualizującej i optymalizującej trajektorię wyścigową 3D.
+///
+/// Inicjalizuje okno `winit`, kontekst graficzny OpenGL (`three-d`), kamerę orbitalną oraz stan początkowy
+/// geometrii toru i trzech porównywanych trajektorii, a następnie uruchamia interaktywną pętlę renderowania,
+/// która na żywo przelicza siatki 3D oraz profil prędkości po każdej zmianie parametrów w panelu `egui`.
 fn main() {
     log_step("[DIAG 1/6] Start programu racing_line_3d...");
 

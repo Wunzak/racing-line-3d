@@ -1,3 +1,10 @@
+//! Moduł geometrii zakrętu 3D oraz generowania siatek trójkątnych (`CpuMesh`).
+//!
+//! Odpowiada za parametryczną budowę linii środkowej zakrętu metodą całkowania krzywizny,
+//! wyznaczanie lokalnych przekrojów poprzecznych ([`CrossSection`](crate::track::CrossSection)) z uwzględnieniem gładkiego
+//! pochylenia poprzecznego (*banking*) oraz zmian wysokości, a także za generowanie geometrii
+//! nawierzchni asfaltowej, biało-czerwonych krawężników (tarek) i poprzecznych żeberek pomocniczych.
+
 use glam::{Mat3, Vec3};
 use three_d::{CpuMesh, Indices, Positions, Srgba};
 
@@ -14,6 +21,9 @@ pub enum TrackPreset {
 
 impl TrackPreset {
     /// Czytelna nazwa presetu wyświetlana w interfejsie UI
+    ///
+    /// # Zwraca
+    /// Statyczny napis opisujący nazwę oraz charakterystykę wybranego kształtu zakrętu.
     pub fn label(&self) -> &'static str {
         match self {
             TrackPreset::Parabolica => "Parabolica (zmienny promień)",
@@ -30,17 +40,18 @@ pub struct TrackParams {
     pub preset: TrackPreset,
     /// Liczba przekrojów poprzecznych wzdłuż toru (100–200)
     pub num_sections: usize,
-    /// Szerokość toru W [m] (domyślnie 12.0 m)
+    /// Szerokość toru W `[m]` (domyślnie 12.0 m)
     pub width: f32,
     /// Maksymalny kąt pochylenia poprzecznego (banking beta) w stopniach (0°–15°)
     pub banking_deg: f32,
-    /// Maksymalna zmiana wysokości (podjazd/spadek na wyjściu) [m]
+    /// Maksymalna zmiana wysokości (podjazd/spadek na wyjściu) `[m]`
     pub elevation_change: f32,
-    /// Margines bezpieczeństwa od krawędzi toru [m]
+    /// Margines bezpieczeństwa od krawędzi toru `[m]`
     pub safety_margin: f32,
 }
 
 impl Default for TrackParams {
+    /// Tworzy domyślny zestaw parametrów geometrycznych toru (preset *Parabolica*, szerokość `12.0 m`, banking `8.0°`).
     fn default() -> Self {
         Self {
             preset: TrackPreset::Parabolica,
@@ -56,7 +67,7 @@ impl Default for TrackParams {
 /// Pojedynczy przekrój poprzeczny toru 3D
 #[derive(Debug, Clone)]
 pub struct CrossSection {
-    /// Dystans od początku toru wzdłuż linii środkowej [m]
+    /// Dystans od początku toru wzdłuż linii środkowej `[m]`
     pub s: f32,
     /// Punkt na linii środkowej 3D (oś obrotu dla kąta bankingu)
     pub center: Vec3,
@@ -70,7 +81,7 @@ pub struct CrossSection {
     pub left_edge: Vec3,
     /// Współrzędne 3D prawej krawędzi toru (alpha = 1.0)
     pub right_edge: Vec3,
-    /// Lokalny efektywny kąt pochylenia zakrętu beta [rad] (wartość bezwzględna w łuku)
+    /// Lokalny efektywny kąt pochylenia zakrętu beta `[rad]` (wartość bezwzględna w łuku)
     pub banking_rad: f32,
     /// Znak kierunku zakrętu w płaszczyźnie poziomej (+1 = w prawo, -1 = w lewo, 0 = prosta)
     pub turn_sign: f32,
@@ -79,13 +90,22 @@ pub struct CrossSection {
 /// Pełna dyskretna reprezentacja zakrętu 3D
 #[derive(Debug, Clone)]
 pub struct Track3D {
+    /// Parametry wejściowe, na podstawie których wygenerowano dany tor 3D
     pub params: TrackParams,
+    /// Uporządkowana lista kolejnych przekrojów poprzecznych wzdłuż długości toru
     pub sections: Vec<CrossSection>,
+    /// Całkowita długość linii środkowej wygenerowanego odcinka toru `[m]`
     pub total_length: f32,
 }
 
 impl Track3D {
     /// Generuje serię przekrojów poprzecznych zakrętu 3D na podstawie parametrów
+    ///
+    /// # Argumenty
+    /// * `params` – struktura [`TrackParams`] określająca preset kształtu, szerokość, banking i profil wysokości.
+    ///
+    /// # Zwraca
+    /// Gotowy obiekt [`Track3D`] z wyśrodkowaną linią środkową i wyliczonymi ramami odniesienia na każdym przekroju.
     pub fn generate(params: TrackParams) -> Self {
         let n = params.num_sections.max(40);
 
@@ -215,6 +235,13 @@ impl Track3D {
     }
 
     /// Zwraca lokalną krzywiznę [1/m] linii środkowej dla danego presetu i parametru u w [0, 1]
+    ///
+    /// # Argumenty
+    /// * `preset` – wybrany wariant kształtu zakrętu ([`TrackPreset`]).
+    /// * `u` – znormalizowany parametr położenia wzdłuż odcinka z przedziału `[0.0, 1.0]`.
+    ///
+    /// # Zwraca
+    /// Podpisaną wartość krzywizny poziomej `[1/m]` (wartość dodatnia oznacza skręt w prawo, ujemna w lewo).
     fn preset_curvature(preset: TrackPreset, u: f32) -> f32 {
         match preset {
             TrackPreset::Parabolica => {
@@ -243,6 +270,13 @@ impl Track3D {
     /// Zwraca znormalizowany współczynnik pochylenia poprzecznego w [-1, 1] wzdłuż parametru u w [0, 1].
     /// Wykorzystuje kosinusoidalne funkcje przejścia, dzięki czemu banking narasta od 0° na prostej
     /// do pełnej wartości beta w łuku i gładko wraca do 0° na wyjściu.
+    ///
+    /// # Argumenty
+    /// * `preset` – wybrany wariant kształtu zakrętu ([`TrackPreset`]).
+    /// * `u` – znormalizowany parametr położenia wzdłuż odcinka z przedziału `[0.0, 1.0]`.
+    ///
+    /// # Zwraca
+    /// Współczynnik z przedziału `[-1.0, 1.0]`, który po przemnożeniu przez maksymalny kąt bankingu daje lokalne nachylenie.
     fn preset_banking_factor(preset: TrackPreset, u: f32) -> f32 {
         match preset {
             TrackPreset::Parabolica => {
@@ -264,7 +298,15 @@ impl Track3D {
         }
     }
 
-    /// Zwraca wysokość Y [m] na przekroju u w [0, 1]
+    /// Zwraca wysokość Y `[m]` na przekroju u w `[0, 1]`
+    ///
+    /// # Argumenty
+    /// * `preset` – wybrany wariant kształtu zakrętu ([`TrackPreset`]).
+    /// * `u` – znormalizowany parametr położenia wzdłuż odcinka z przedziału `[0.0, 1.0]`.
+    /// * `amp` – maksymalna amplituda zmiany wysokości zadana w parametrach toru `[m]`.
+    ///
+    /// # Zwraca
+    /// Rzędną wysokości `Y` punktu linii środkowej w metrach.
     fn preset_elevation(preset: TrackPreset, u: f32, amp: f32) -> f32 {
         match preset {
             TrackPreset::Parabolica => {
@@ -287,6 +329,14 @@ impl Track3D {
     /// Wyznacza punkt 3D na przekroju `section_idx` dla parametru `alpha` z przedziału [0, 1]
     /// (0.0 = lewa krawędź, 0.5 = środek toru, 1.0 = prawa krawędź).
     /// Parametr `height_offset` unosi punkt lekko nad asfalt, aby rysowane linie były dobrze widoczne.
+    ///
+    /// # Argumenty
+    /// * `section_idx` – indeks przekroju poprzecznego w tablicy `sections`.
+    /// * `alpha` – współczynnik położenia poprzecznego przycinany do zakresu `[0.0, 1.0]`.
+    /// * `height_offset` – odsunięcie wzdłuż wektora normalnego powierzchni `[m]` (zapobiega tzw. *z-fighting*).
+    ///
+    /// # Zwraca
+    /// Współrzędne punktu 3D (`glam::Vec3`) w przestrzeni sceny.
     pub fn point_at(&self, section_idx: usize, alpha: f32, height_offset: f32) -> Vec3 {
         let sec = &self.sections[section_idx];
         let pos = sec.left_edge.lerp(sec.right_edge, alpha.clamp(0.0, 1.0));
@@ -294,6 +344,9 @@ impl Track3D {
     }
 
     /// Buduje siatkę 3D (`CpuMesh`) nawierzchni asfaltowej zakrętu
+    ///
+    /// # Zwraca
+    /// Strukturę `three_d::CpuMesh` zawierającą wierzchołki, wektory normalne, naprzemienne pasy kolorystyczne oraz indeksy trójkątów jezdni.
     pub fn build_road_cpu_mesh(&self) -> CpuMesh {
         let n = self.sections.len();
         let mut positions = Vec::with_capacity(n * 2);
@@ -341,6 +394,9 @@ impl Track3D {
     }
 
     /// Buduje siatkę 3D (`CpuMesh`) biało-czerwonych krawężników (tarek) po obu stronach toru
+    ///
+    /// # Zwraca
+    /// Strukturę `three_d::CpuMesh` reprezentującą lewe i prawe tarki wyścigowe wzdłuż całego zakrętu.
     pub fn build_curbs_cpu_mesh(&self) -> CpuMesh {
         let n = self.sections.len();
         let curb_width = 0.75_f32;
@@ -410,6 +466,12 @@ impl Track3D {
     }
 
     /// Buduje siatkę 3D (`CpuMesh`) poprzecznych żeberek siatki oraz słupków normalnych
+    ///
+    /// # Argumenty
+    /// * `show_normals` – czy dołączyć pionowe słupki obrazujące kierunek wektora normalnego powierzchni co 6 przekrojów.
+    ///
+    /// # Zwraca
+    /// Strukturę `three_d::CpuMesh` z poprzecznymi liniami pomocniczymi ułatwiającymi wizualną ocenę kąta bankingu.
     pub fn build_ribs_cpu_mesh(&self, show_normals: bool) -> CpuMesh {
         let mut positions = Vec::new();
         let mut normals = Vec::new();
@@ -473,12 +535,24 @@ impl Track3D {
 }
 
 /// Gładka funkcja przejścia kosinusoidalnego (0 -> 1) między edge0 a edge1 (ciągłe pochodne na krańcach)
+///
+/// # Argumenty
+/// * `edge0` – początek przedziału narastania.
+/// * `edge1` – koniec przedziału narastania.
+/// * `x` – bieżąca wartość argumentu.
+///
+/// # Zwraca
+/// Wartość z przedziału `[0.0, 1.0]` obliczoną według wzoru `0.5 * (1.0 - cos(pi * t))`.
 fn cosine_ramp(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     0.5 * (1.0 - (std::f32::consts::PI * t).cos())
 }
 
 /// Dodatkowe wygładzanie tablicy wartości filtrem uśredniającym [1/4, 1/2, 1/4]
+///
+/// # Argumenty
+/// * `values` – modyfikowana w miejscu tablica próbek profilu (z zerowaniem wartości skrajnych na końcach).
+/// * `passes` – liczba przebiegów filtru wygładzającego.
 fn smooth_profile(values: &mut [f32], passes: usize) {
     let n = values.len();
     if n < 3 {
@@ -496,11 +570,26 @@ fn smooth_profile(values: &mut [f32], passes: usize) {
 }
 
 /// Pomocnicza konwersja wektora z `glam::Vec3` na `three_d::Vec3`
+///
+/// # Argumenty
+/// * `v` – wektor 3D z biblioteki obliczeniowej `glam`.
+///
+/// # Zwraca
+/// Odpowiadający mu wektor `three_d::Vec3` gotowy do zapisania w buforach geometrii GPU.
 pub fn to_td_vec3(v: Vec3) -> three_d::Vec3 {
     three_d::vec3(v.x, v.y, v.z)
 }
 
 /// Pomocnicza funkcja dodająca czworokąt (2 trójkąty) do buforów siatki
+///
+/// # Argumenty
+/// * `positions` – bufor pozycji wierzchołków siatki.
+/// * `normals` – bufor wektorów normalnych wierzchołków.
+/// * `colors` – bufor kolorów RGBA wierzchołków.
+/// * `indices` – bufor indeksów trójkątów (`u32`).
+/// * `p00`, `p01`, `p10`, `p11` – cztery narożniki czworokąta w przestrzeni 3D (`glam::Vec3`).
+/// * `normal` – wspólny wektor normalny powierzchni czworokąta.
+/// * `color` – jednolity kolor czworokąta (`Srgba`).
 #[allow(clippy::too_many_arguments)]
 pub fn push_quad(
     positions: &mut Vec<three_d::Vec3>,

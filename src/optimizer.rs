@@ -1,3 +1,12 @@
+//! Moduł numerycznej optymalizacji trajektorii przejazdu oraz generowania wstęg 3D.
+//!
+//! Wyznacza i porównuje trzy charakterystyczne linie przejazdu przez zakręt:
+//! 1. **Linię środkową** (`alpha = 0.5`),
+//! 2. **Linię geometryczną** (minimalnej krzywizny – relaksacja biharmoniczna),
+//! 3. **Linię wyścigową (*Time-Optimal*)** – minimalizującą czas przejazdu `T = suma(ds_i / v_i)`
+//!    poprzez asymetryczne przesunięcie wierzchołka zakrętu (*Late Apex*) oraz lokalne przeszukiwanie
+//!    z gładkimi funkcjami bazowymi Gaussa.
+
 use crate::physics::{evaluate_trajectory, VehicleParams};
 use crate::track::{push_quad, Track3D};
 use glam::Vec3;
@@ -21,7 +30,7 @@ pub struct TrajectoryNode {
     pub position: Vec3,
     /// Względna pozycja poprzeczna alpha w [0, 1] (0 = lewa krawędź, 1 = prawa krawędź)
     pub alpha: f32,
-    /// Dystans wzdłuż trajektorii od początku odcinka [m]
+    /// Dystans wzdłuż trajektorii od początku odcinka `[m]`
     pub distance: f32,
     /// Lokalna krzywizna [1/m]
     pub curvature: f32,
@@ -42,8 +51,11 @@ pub struct TrajectoryNode {
 /// Wynik optymalizacji i symulacji pojedynczej trajektorii
 #[derive(Debug, Clone, Default)]
 pub struct TrajectoryResult {
+    /// Lista kolejnych węzłów trajektorii odpowiadających przekrojom poprzecznym toru
     pub nodes: Vec<TrajectoryNode>,
+    /// Całkowity wyliczony czas przejazdu badanego odcinka zakrętu `[s]`
     pub total_time_sec: f32,
+    /// Całkowita długość geometryczna ścieżki przejazdu w przestrzeni 3D `[m]`
     pub total_distance_m: f32,
 }
 
@@ -60,6 +72,13 @@ pub struct ComparisonSuite {
 
 impl ComparisonSuite {
     /// Oblicza wszystkie 3 trajektorie dla zadanego toru 3D i parametrów pojazdu
+    ///
+    /// # Argumenty
+    /// * `track` – wygenerowana geometria zakrętu 3D ([`Track3D`]).
+    /// * `vehicle` – parametry modelu fizycznego pojazdu ([`VehicleParams`]).
+    ///
+    /// # Zwraca
+    /// Zestaw [`ComparisonSuite`] gotowy do wizualizacji 3D oraz prezentacji na wykresach telemetrycznych.
     pub fn compute(track: &Track3D, vehicle: &VehicleParams) -> Self {
         let n = track.sections.len();
         let (alpha_min, alpha_max) = safe_alpha_bounds(track);
@@ -86,12 +105,27 @@ impl ComparisonSuite {
 }
 
 /// Zwraca dopuszczalny przedział [alpha_min, alpha_max] uwzględniający margines bezpieczeństwa od krawędzi
+///
+/// # Argumenty
+/// * `track` – model zakrętu 3D zawierający szerokość `width` oraz zadany margines `safety_margin`.
+///
+/// # Zwraca
+/// Krotkę `(alpha_min, alpha_max)` ograniczającą położenie poprzeczne pojazdu z zachowaniem bezpiecznego odstępu od tarek.
 pub fn safe_alpha_bounds(track: &Track3D) -> (f32, f32) {
     let margin_ratio = (track.params.safety_margin / track.params.width).clamp(0.02, 0.40);
     (margin_ratio, 1.0 - margin_ratio)
 }
 
 /// Wyznacza linię geometryczną (minimalnej krzywizny) metodą iteracyjnej relaksacji biharmonicznej
+///
+/// # Argumenty
+/// * `track` – model zakrętu 3D ([`Track3D`]).
+/// * `alpha_min` – dolna granica współczynnika położenia poprzecznego (od lewej krawędzi).
+/// * `alpha_max` – górna granica współczynnika położenia poprzecznego (od prawej krawędzi).
+/// * `iterations` – liczba iteracji relaksacji wygładzającej krzywiznę.
+///
+/// # Zwraca
+/// Wektor współczynników `alpha` minimalizujących geometryczną krzywiznę łuku.
 pub fn optimize_geometric_alphas(
     track: &Track3D,
     alpha_min: f32,
@@ -143,6 +177,16 @@ pub fn optimize_geometric_alphas(
 
 /// Optymalizuje linię wyścigową pod kątem minimalnego czasu przejazdu T = suma(ds_i / v_i).
 /// Uwzględnia asymetrię między silnym hamowaniem a słabszym przyspieszaniem (wyznacza późny wierzchołek – Late Apex).
+///
+/// # Argumenty
+/// * `track` – dyskretny model zakrętu 3D ([`Track3D`]).
+/// * `vehicle` – parametry fizyczne pojazdu ([`VehicleParams`]).
+/// * `initial_alphas` – początkowe przybliżenie trajektorii (zazwyczaj linia geometryczna).
+/// * `alpha_min` – minimalna dozwolona wartość współczynnika `alpha`.
+/// * `alpha_max` – maksymalna dozwolona wartość współczynnika `alpha`.
+///
+/// # Zwraca
+/// Wektor zoptymalizowanych współczynników `alpha` dających najkrótszy czas przejazdu `total_time_sec`.
 pub fn optimize_time_optimal_alphas(
     track: &Track3D,
     vehicle: &VehicleParams,
@@ -231,6 +275,12 @@ pub fn optimize_time_optimal_alphas(
 }
 
 /// Wygładza wektor współczynników alpha filtrem uśredniającym, zachowując ograniczenia brzegowe
+///
+/// # Argumenty
+/// * `alphas` – modyfikowany w miejscu wektor współczynników położenia poprzecznego.
+/// * `alpha_min` – dolne ograniczenie wynikające z marginesu bezpieczeństwa.
+/// * `alpha_max` – górne ograniczenie wynikające z marginesu bezpieczeństwa.
+/// * `passes` – liczba iteracji filtru `[0.25, 0.50, 0.25]`.
 fn smooth_alphas_in_place(alphas: &mut [f32], alpha_min: f32, alpha_max: f32, passes: usize) {
     let n = alphas.len();
     if n < 3 {
@@ -252,6 +302,15 @@ fn smooth_alphas_in_place(alphas: &mut [f32], alpha_min: f32, alpha_max: f32, pa
 /// - Czerwony = hamowanie,
 /// - Żółty = szczyt zakrętu (apex) / limit przyczepności,
 /// - Zielony = przyspieszanie.
+///
+/// # Argumenty
+/// * `track` – model zakrętu 3D ([`Track3D`]).
+/// * `trajectory` – obliczony wynik trajektorii ([`TrajectoryResult`]).
+/// * `half_width` – połowa szerokości rysowanej wstęgi 3D `[m]`.
+/// * `height_offset` – uniesienie wstęgi ponad powierzchnię asfaltu `[m]`.
+///
+/// # Zwraca
+/// Siatkę trójkątów `three_d::CpuMesh` reprezentującą kolorowaną linię wyścigową.
 pub fn build_phase_colored_ribbon_mesh(
     track: &Track3D,
     trajectory: &TrajectoryResult,
@@ -303,6 +362,17 @@ pub fn build_phase_colored_ribbon_mesh(
 }
 
 /// Buduje jednolitą kolorystycznie wstęgę 3D (`CpuMesh`) dla trajektorii pomocniczych (np. środkowej lub geometrycznej)
+///
+/// # Argumenty
+/// * `track` – model zakrętu 3D ([`Track3D`]).
+/// * `trajectory` – obliczony wynik trajektorii ([`TrajectoryResult`]).
+/// * `half_width` – połowa szerokości wstęgi `[m]`.
+/// * `height_offset` – uniesienie wstęgi ponad powierzchnię asfaltu `[m]`.
+/// * `color` – stały kolor RGBA wstęgi (`Srgba`).
+/// * `dashed` – gdy `true`, pomija co drugi segment, tworząc linię przerywaną.
+///
+/// # Zwraca
+/// Siatkę trójkątów `three_d::CpuMesh` gotową do wyrenderowania w scenie 3D.
 pub fn build_solid_ribbon_mesh(
     track: &Track3D,
     trajectory: &TrajectoryResult,
@@ -357,6 +427,12 @@ pub fn build_solid_ribbon_mesh(
 }
 
 /// Dobiera wyrazisty kolor RGB odpowiadający fazie jazdy w danym punkcie
+///
+/// # Argumenty
+/// * `node` – pojedynczy węzeł trajektorii ([`TrajectoryNode`]) z przypisaną fazą [`DrivingPhase`].
+///
+/// # Zwraca
+/// Kolor `Srgba` (czerwony dla hamowania, żółty dla szczytu łuku, zielony dla przyspieszania).
 fn phase_color(node: &TrajectoryNode) -> Srgba {
     match node.phase {
         DrivingPhase::Braking => Srgba::new(235, 55, 50, 255),      // Czerwony (hamowanie)

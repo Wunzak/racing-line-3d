@@ -1,7 +1,15 @@
+//! Testy integracyjne i jednostkowe weryfikujące poprawność geometryczną oraz fizyczną modelu.
+//!
+//! Sprawdzają utrzymanie wyznaczonej trajektorii w granicach bezpieczeństwa dla wszystkich presetów,
+//! poszanowanie limitów przyczepności z koła tarcia, przewagę czasową linii wyścigowej nad linią
+//! środkową i geometryczną, wpływ kąta bankingu na skrócenie czasu przejazdu oraz poprawność nawrotu.
+
 use racing_line_3d::optimizer::{safe_alpha_bounds, ComparisonSuite};
 use racing_line_3d::physics::VehicleParams;
 use racing_line_3d::track::{Track3D, TrackParams, TrackPreset};
 
+/// Sprawdza, czy zoptymalizowana trajektoria dla wszystkich trzech presetów mieści się wewnątrz
+/// dozwolonych granic toru z uwzględnieniem zadanego marginesu bezpieczeństwa od krawędzi.
 #[test]
 fn trajectory_stays_within_track_boundaries_for_all_presets() {
     for preset in [
@@ -48,6 +56,8 @@ fn trajectory_stays_within_track_boundaries_for_all_presets() {
     }
 }
 
+/// Weryfikuje, czy wyznaczony profil prędkości nie przekracza prędkości granicznej w łuku,
+/// maksymalnego przyspieszenia bocznego `a_max` oraz limitów wzdłużnych hamowania i przyspieszania.
 #[test]
 fn velocity_profile_respects_grip_and_friction_circle_limits() {
     let track = Track3D::generate(TrackParams::default());
@@ -86,6 +96,8 @@ fn velocity_profile_respects_grip_and_friction_circle_limits() {
     }
 }
 
+/// Sprawdza, czy zoptymalizowana linia wyścigowa osiąga krótszy czas przejazdu niż linia środkowa
+/// oraz nie gorszy czas niż czysto geometryczna linia minimalnej krzywizny dla każdego kształtu zakrętu.
 #[test]
 fn optimized_racing_line_is_faster_than_centerline() {
     for preset in [
@@ -118,6 +130,8 @@ fn optimized_racing_line_is_faster_than_centerline() {
     }
 }
 
+/// Weryfikuje, czy dodanie kąta pochylenia poprzecznego (bankingu `12°`) zwiększa dostępną przyczepność
+/// w łuku i prowadzi do skrócenia całkowitego czasu przejazdu względem płaskiego zakrętu (`0°`).
 #[test]
 fn banking_angle_increases_grip_and_reduces_lap_time() {
     let vehicle = VehicleParams::default();
@@ -142,6 +156,8 @@ fn banking_angle_increases_grip_and_reduces_lap_time() {
     );
 }
 
+/// Sprawdza, czy w presecie nawrotu (`Hairpin`) prosta wejściowa i wyjściowa nie nachodzą na siebie
+/// nawet przy maksymalnej szerokości toru oraz czy obrót bankingu zachowuje środek i ortogonalność osi.
 #[test]
 fn hairpin_legs_do_not_overlap_and_banking_is_orthogonal() {
     let track = Track3D::generate(TrackParams {

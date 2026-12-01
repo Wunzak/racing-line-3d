@@ -1,3 +1,9 @@
+//! Moduł interfejsu graficznego użytkownika (`egui`) oraz wykresów telemetrycznych (`egui_plot`).
+//!
+//! Odpowiada za renderowanie lewego panelu sterowania zawierającego podsumowanie czasów przejazdu
+//! i różnic `ΔT`, zwijaną sekcję teoretyczną z opisem modelu fizycznego, suwaki parametrów geometrii
+//! i pojazdu na żywo, przełączniki warstw 3D oraz wykresy prędkości `v(s)` i koła tarcia `G-G`.
+
 use crate::optimizer::ComparisonSuite;
 use crate::physics::VehicleParams;
 use crate::track::{TrackParams, TrackPreset};
@@ -6,19 +12,30 @@ use three_d::egui;
 
 /// Stan interfejsu użytkownika sterujący geometrią toru, fizyką pojazdu i warstwami wizualizacji
 pub struct UiState {
+    /// Bieżące parametry geometryczne zakrętu 3D edytowane suwakami w panelu UI
     pub track_params: TrackParams,
+    /// Bieżące parametry fizyczne pojazdu (przyczepność opon, limity hamowania i przyspieszania)
     pub vehicle_params: VehicleParams,
+    /// Czy wyświetlać biało-czerwone krawężniki (tarki) na brzegach toru
     pub show_curbs: bool,
+    /// Czy wyświetlać poprzeczne żeberka siatki ilustrujące kąt pochylenia zakrętu (banking)
     pub show_ribs: bool,
+    /// Czy wyświetlać pionowe słupki wektorów normalnych powierzchni jezdni
     pub show_normals: bool,
+    /// Czy wyświetlać główną linię wyścigową pokolorowaną według faz jazdy
     pub show_racing_line: bool,
+    /// Czy wyświetlać cyjanową linię geometryczną minimalnej krzywizny
     pub show_geometric_line: bool,
+    /// Czy wyświetlać jasnoszarą przerywaną linię środkową toru
     pub show_centerline: bool,
+    /// Czy wyświetlać dolny wykres przeciążeń koła tarcia (diagram G-G)
     pub show_gg_diagram: bool,
+    /// Flaga informująca pętlę główną o konieczności ponownego przeliczenia geometrii i optymalizacji
     pub needs_recompute: bool,
 }
 
 impl Default for UiState {
+    /// Inicjalizuje domyślny stan interfejsu z włączonymi głównymi warstwami 3D i wykresami telemetrycznymi.
     fn default() -> Self {
         Self {
             track_params: TrackParams::default(),
@@ -38,6 +55,13 @@ impl Default for UiState {
 impl UiState {
     /// Rysuje boczny panel sterowania oraz dolne/boczne wykresy telemetryczne w `egui`.
     /// Zwraca szerokość lewego panelu w pikselach logicznych.
+    ///
+    /// # Argumenty
+    /// * `ctx` – kontekst rysowania interfejsu `egui::Context`.
+    /// * `suite` – aktualnie wyliczony zestaw trzech porównywanych trajektorii ([`ComparisonSuite`]).
+    ///
+    /// # Zwraca
+    /// Szerokość wyrenderowanego panelu bocznego w pikselach logicznych (do odpowiedniego zwężenia viewportu 3D).
     pub fn draw_ui(&mut self, ctx: &egui::Context, suite: &ComparisonSuite) -> f32 {
         let mut changed = false;
 
@@ -264,6 +288,10 @@ impl UiState {
 }
 
 /// Rysuje wykres prędkości v(s) [km/h] w funkcji dystansu dla wszystkich 3 trajektorii oraz limitu bocznego
+///
+/// # Argumenty
+/// * `ui` – uchwyt do bieżącego obszaru rysowania `egui::Ui`.
+/// * `suite` – zestaw obliczonych trajektorii ([`ComparisonSuite`]) dostarczający próbki prędkości i dystansu.
 fn draw_speed_plot(ui: &mut egui::Ui, suite: &ComparisonSuite) {
     let opt_pts: PlotPoints = suite
         .racing_line
@@ -323,7 +351,12 @@ fn draw_speed_plot(ui: &mut egui::Ui, suite: &ComparisonSuite) {
         });
 }
 
-/// Rysuje wykres koła tarcia (G-G Diagram): przyspieszenie boczne [g] vs przyspieszenie wzdłużne [g]
+/// Rysuje wykres koła tarcia (G-G Diagram): przyspieszenie boczne `[g]` vs przyspieszenie wzdłużne `[g]`
+///
+/// # Argumenty
+/// * `ui` – uchwyt do bieżącego obszaru rysowania `egui::Ui`.
+/// * `suite` – zestaw obliczonych trajektorii ([`ComparisonSuite`]) z wartościami `a_lat` i `a_long`.
+/// * `vehicle` – parametry fizyczne pojazdu ([`VehicleParams`]) określające promień obwiedni koła tarcia `mu`.
 fn draw_gg_plot(ui: &mut egui::Ui, suite: &ComparisonSuite, vehicle: &VehicleParams) {
     let g = vehicle.g.max(0.1) as f64;
 
